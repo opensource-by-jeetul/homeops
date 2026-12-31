@@ -1,0 +1,43 @@
+[package]
+name = "homeops-server"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+axum = "0.8.9"
+axum-extra = { version = "0.12.7", features = ["cookie"] }
+chrono = "0.4.46"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+futures = "0.3.34"
+governor = "0.10.4"
+hex = "0.4.3"
+homeops-domain = { version = "0.1.0-dev", path = "../domain" }
+homeops-provider-k8s = { version = "0.1.0-dev", path = "../provider-k8s" }
+mime_guess = "2.0.5"
+rand = "0.10.5"
+rmcp = { version = "3.17.1", features = ["server", "macros", "transport-streamable-http-server", "transport-io", "transport-streamable-http-client-reqwest", "client", "schemars"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rust-embed = { version = "8.14.0", features = ["interpolate-folder-path"] }
+schemars = { version = "1.2.3", features = ["uuid1"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+thiserror = "2.0.28"
+tokio = { version = "1.55.1", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["trace", "timeout", "compression-gzip", "limit", "set-header"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+uuid = { version = "1.30.1", features = ["v7", "serde"] }
+
+[[bin]]
+name = "homeops"
+path = "src/main.rs"
+
+[dev-dependencies]
+reqwest = { version = "0.13.6", default-features = false, features = ["json", "rustls", "cookies"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }

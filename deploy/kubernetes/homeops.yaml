@@ -1,0 +1,55 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: homeops
+spec:
+  selector: { app.kubernetes.io/name: homeops }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: homeops
+spec:
+  replicas: 1 # single writer by design (modular monolith)
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: homeops }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: homeops }
+    spec:
+      serviceAccountName: homeops
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: homeops
+          image: ghcr.io/opensource-by-jeetul/homeops
+          args: [serve]
+          env:
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: homeops-db, key: password } }
+            - name: DATABASE_URL
+              value: postgres://homeops:$(PGPASSWORD)@homeops-postgres:5432/homeops
+            - { name: HOMEOPS_CLUSTER_NAME, value: default }
+            - { name: HOMEOPS_LOG_FORMAT, value: json }
+            # Set to "true" when served over HTTPS (Ingress with TLS).
+            - { name: HOMEOPS_COOKIE_SECURE, value: "false" }
+            # Hostnames MCP clients use (e.g. your Ingress host). DNS-rebinding guard.
+            - { name: HOMEOPS_MCP_ALLOWED_HOSTS, value: "localhost,127.0.0.1" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: http }
+            periodSeconds: 30
+            failureThreshold: 4
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

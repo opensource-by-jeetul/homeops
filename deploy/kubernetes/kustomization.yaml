@@ -1,0 +1,17 @@
+# kubectl create namespace homeops
+# kubectl -n homeops create secret generic homeops-db --from-literal=password="$(openssl rand -hex 24)"
+# kubectl apply -k deploy/kubernetes
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: homeops
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: homeops
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - postgres.yaml
+  - homeops.yaml
+images:
+  - name: ghcr.io/opensource-by-jeetul/homeops
+    newTag: edge

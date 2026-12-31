@@ -1,0 +1,49 @@
+# HomeOps + PostgreSQL with Docker Compose.
+#   cp .env.example .env   # then set POSTGRES_PASSWORD
+#   docker compose up -d
+#   docker compose logs homeops | grep "one-time token"   # first-run setup token
+name: homeops
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: homeops
+      POSTGRES_DB: homeops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "homeops"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Not published: only HomeOps talks to it.
+
+  homeops:
+    image: ${HOMEOPS_IMAGE:-ghcr.io/opensource-by-jeetul/homeops:edge}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://homeops:${POSTGRES_PASSWORD}@postgres:5432/homeops
+      HOMEOPS_CLUSTER_NAME: ${HOMEOPS_CLUSTER_NAME:-default}
+      HOMEOPS_COOKIE_SECURE: ${HOMEOPS_COOKIE_SECURE:-false}
+      HOMEOPS_MCP_ALLOWED_HOSTS: ${HOMEOPS_MCP_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      HOMEOPS_DISABLE_KUBERNETES: ${HOMEOPS_DISABLE_KUBERNETES:-false}
+      KUBECONFIG: /etc/homeops/kubeconfig
+    volumes:
+      # Read-only kubeconfig. It must reach the API server from inside the container
+      # (not 127.0.0.1) and must not rely on exec plugins: the image has no shell or cloud CLIs.
+      - ${HOMEOPS_KUBECONFIG:-./kubeconfig}:/etc/homeops/kubeconfig:ro
+    ports:
+      # Loopback only by default. Put a TLS reverse proxy in front before exposing it.
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  pgdata:
