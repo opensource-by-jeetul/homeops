@@ -1,0 +1,114 @@
+/* HomeOps design tokens — "instrument panel".
+ * Neutral graphite ramp, one signal accent for interaction, status hues ONLY for health.
+ * Light and dark are separately tuned ramps, not inversions. */
+
+:root {
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Type scale (px): 11 / 12 / 13 base / 14 / 16 / 20 / 24 / 32 */
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 2rem;
+  --weight-regular: 400;
+  --weight-strong: 600;
+
+  /* 4px grid */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --rail-width: 212px;
+  --duration-fast: 120ms;
+  --duration-normal: 200ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root,
+[data-theme="light"] {
+  --bg: oklch(98.6% 0.003 250);
+  --surface: oklch(100% 0 0);
+  --surface-sunken: oklch(96.4% 0.004 250);
+  --surface-raised: oklch(100% 0 0);
+  --rule: oklch(90.5% 0.006 250);
+  --rule-strong: oklch(82% 0.008 250);
+  --text: oklch(22% 0.012 250);
+  --text-muted: oklch(46% 0.012 250);
+  --text-faint: oklch(60% 0.01 250);
+
+  --accent: oklch(52% 0.16 252);
+  --accent-soft: oklch(94% 0.03 252);
+  --accent-text: oklch(100% 0 0);
+
+  --ok: oklch(56% 0.13 155);
+  --ok-soft: oklch(95% 0.04 155);
+  --warning: oklch(64% 0.15 70);
+  --warning-soft: oklch(96% 0.05 85);
+  --critical: oklch(55% 0.2 27);
+  --critical-soft: oklch(95.5% 0.03 27);
+  --unknown: oklch(64% 0.01 250);
+
+  --shadow-raised: 0 1px 2px oklch(20% 0.02 250 / 0.06), 0 4px 16px oklch(20% 0.02 250 / 0.06);
+  --hatch: repeating-linear-gradient(135deg, oklch(80% 0.01 250 / 0.35) 0 4px, transparent 4px 8px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: oklch(17% 0.008 255);
+    --surface: oklch(20.5% 0.009 255);
+    --surface-sunken: oklch(15.5% 0.008 255);
+    --surface-raised: oklch(24% 0.01 255);
+    --rule: oklch(29% 0.01 255);
+    --rule-strong: oklch(37% 0.012 255);
+    --text: oklch(93% 0.006 255);
+    --text-muted: oklch(72% 0.01 255);
+    --text-faint: oklch(57% 0.01 255);
+    --accent: oklch(70% 0.14 252);
+    --accent-soft: oklch(30% 0.06 252);
+    --accent-text: oklch(17% 0.01 255);
+    --ok: oklch(72% 0.14 155);
+    --ok-soft: oklch(28% 0.05 155);
+    --warning: oklch(78% 0.14 80);
+    --warning-soft: oklch(30% 0.05 80);
+    --critical: oklch(68% 0.18 27);
+    --critical-soft: oklch(29% 0.06 27);
+    --unknown: oklch(60% 0.01 255);
+    --shadow-raised: 0 1px 2px oklch(0% 0 0 / 0.4), 0 8px 24px oklch(0% 0 0 / 0.35);
+    --hatch: repeating-linear-gradient(135deg, oklch(45% 0.01 255 / 0.35) 0 4px, transparent 4px 8px);
+  }
+}
+
+[data-theme="dark"] {
+  --bg: oklch(17% 0.008 255);
+  --surface: oklch(20.5% 0.009 255);
+  --surface-sunken: oklch(15.5% 0.008 255);
+  --surface-raised: oklch(24% 0.01 255);
+  --rule: oklch(29% 0.01 255);
+  --rule-strong: oklch(37% 0.012 255);
+  --text: oklch(93% 0.006 255);
+  --text-muted: oklch(72% 0.01 255);
+  --text-faint: oklch(57% 0.01 255);
+  --accent: oklch(70% 0.14 252);
+  --accent-soft: oklch(30% 0.06 252);
+  --accent-text: oklch(17% 0.01 255);
+  --ok: oklch(72% 0.14 155);
+  --ok-soft: oklch(28% 0.05 155);
+  --warning: oklch(78% 0.14 80);
+  --warning-soft: oklch(30% 0.05 80);
+  --critical: oklch(68% 0.18 27);
+  --critical-soft: oklch(29% 0.06 27);
+  --unknown: oklch(60% 0.01 255);
+  --shadow-raised: 0 1px 2px oklch(0% 0 0 / 0.4), 0 8px 24px oklch(0% 0 0 / 0.35);
+  --hatch: repeating-linear-gradient(135deg, oklch(45% 0.01 255 / 0.35) 0 4px, transparent 4px 8px);
+}
