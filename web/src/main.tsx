@@ -18,6 +18,7 @@ import { ChangesFeed } from "./features/inventory/Changes";
 import { EntityDetail } from "./features/inventory/EntityDetail";
 import { Inventory } from "./features/inventory/Inventory";
 import { Overview } from "./features/overview/Overview";
+import { Topology } from "./features/topology/Topology";
 import { ApiError } from "./lib/api";
 
 const queryClient = new QueryClient({
@@ -38,6 +39,7 @@ const router = createBrowserRouter([
       { index: true, element: <Overview /> },
       { path: "inventory", element: <Inventory /> },
       { path: "entities/:id", element: <EntityDetail /> },
+      { path: "topology", element: <Topology /> },
       { path: "changes", element: <ChangesFeed /> },
       { path: "discovery", element: <Discovery /> },
       { path: "integrations", element: <Integrations /> },

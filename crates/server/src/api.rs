@@ -29,6 +29,8 @@ pub struct AppState {
     pub setup_token: Arc<Mutex<Option<String>>>,
     pub login_limiter: Arc<DefaultKeyedRateLimiter<String>>,
     pub cookie_secure: bool,
+    /// Inventory-changed notices from ingest, streamed to browsers at /api/v1/events.
+    pub events: tokio::sync::broadcast::Sender<Value>,
 }
 
 impl AppState {
@@ -41,6 +43,7 @@ impl AppState {
             setup_token: Arc::new(Mutex::new(setup_token)),
             login_limiter: Arc::new(DefaultKeyedRateLimiter::keyed(per_minute)),
             cookie_secure,
+            events: tokio::sync::broadcast::channel(64).0,
         }
     }
 }
@@ -175,6 +178,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/entities/{id}", get(entity))
         .route("/api/v1/entities/{id}/relations", get(relations))
         .route("/api/v1/entities/{id}/changes", get(entity_changes))
+        .route("/api/v1/entities/{id}/impact", get(impact))
+        .route("/api/v1/graph", get(graph))
+        .route("/api/v1/events", get(events))
         .route("/api/v1/changes", get(changes))
         .route("/api/v1/discovery", get(discovery))
         .route("/api/v1/tokens", get(list_tokens).post(create_token))
@@ -538,4 +544,53 @@ async fn list_audit(
 async fn mcp_status(Authed(p): Authed) -> ApiResult {
     require(&p, "inventory:read")?;
     Ok(Json(crate::mcp::status()))
+}
+
+async fn impact(State(st): State<AppState>, Authed(p): Authed, Path(id): Path<Uuid>) -> ApiResult {
+    require(&p, "inventory:read")?;
+    st.inventory
+        .impact(id)
+        .await?
+        .map(Json)
+        .ok_or_else(ApiError::not_found)
+}
+
+#[derive(Deserialize)]
+struct GraphQuery {
+    namespace: String,
+}
+
+async fn graph(
+    State(st): State<AppState>,
+    Authed(p): Authed,
+    Query(q): Query<GraphQuery>,
+) -> ApiResult {
+    require(&p, "inventory:read")?;
+    Ok(Json(st.inventory.graph(&q.namespace).await?))
+}
+
+/// Server-Sent Events: one `inventory` event per committed ingest batch. Browsers refetch what
+/// they show; the payload carries no inventory data, so no per-event authorization is needed.
+async fn events(
+    State(st): State<AppState>,
+    Authed(p): Authed,
+) -> Result<
+    axum::response::sse::Sse<
+        impl futures::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
+    >,
+    ApiError,
+> {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use tokio::sync::broadcast::error::RecvError;
+    require(&p, "inventory:read")?;
+    let stream = futures::stream::unfold(st.events.subscribe(), |mut rx| async move {
+        let data = match rx.recv().await {
+            Ok(v) => v.to_string(),
+            // A slow client missed notices; one refetch covers all of them.
+            Err(RecvError::Lagged(_)) => "{}".to_string(),
+            Err(RecvError::Closed) => return None,
+        };
+        Some((Ok(Event::default().event("inventory").data(data)), rx))
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }

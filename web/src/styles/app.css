@@ -692,3 +692,76 @@ dialog::backdrop {
 .evidence ul { margin: 6px 0 0; padding-left: 16px; }
 .evidence li + li { margin-top: 4px; }
 fieldset.field legend { padding: 0; margin-bottom: 4px; }
+
+/* ---- topology graph ---- */
+.topo-legend { margin-left: auto; display: flex; gap: var(--s-3); }
+.topo-body { position: relative; }
+.topo-canvas {
+  height: calc(100vh - 230px);
+  min-height: 420px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: var(--rule);
+  --xy-edge-stroke: var(--text-muted);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-controls-button-background-color: var(--surface-raised);
+  --xy-controls-button-background-color-hover: var(--surface);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-border-color: var(--rule);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in oklch, var(--bg) 70%, transparent);
+  --xy-minimap-node-background-color: var(--rule-strong);
+}
+.topo-body-open { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--s-3); }
+.topo-inspector {
+  position: relative;
+  max-height: calc(100vh - 230px);
+  overflow: auto;
+  padding: var(--s-4);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  background: var(--surface-raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+}
+.topo-inspector-close { position: absolute; top: 4px; right: 6px; font-size: var(--text-lg); line-height: 1; }
+.topo-inspector h2 { margin-top: 0; }
+.topo-inspector-name { margin: var(--s-2) 0 var(--s-3); }
+.evidence-list { padding-left: 16px; }
+
+.topo-node {
+  width: 190px;
+  height: 52px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+.topo-node:hover { border-color: var(--accent); }
+.topo-node-kind { font-size: var(--text-xs); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topo-node-name { font-family: var(--font-mono); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topo-node-ghost { border-style: dashed; background: transparent; box-shadow: none; }
+.topo-node-root { border: 2px solid var(--accent); }
+.topo-node-affected { border: 2px solid var(--critical); background: var(--critical-soft); }
+.topo-node-dim { opacity: 0.3; }
+.react-flow__handle { opacity: 0; }
+
+/* Basis is encoded by line style, consistent with BasisMark. */
+.topo-edge.basis-confirmed path { stroke: var(--accent); stroke-width: 2.5; }
+.topo-edge.basis-declared path { stroke: var(--text); stroke-width: 1.25; }
+.topo-edge.basis-observed path { stroke: var(--text-muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.topo-edge.basis-inferred path { stroke: var(--text-faint); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.topo-edge-dim { opacity: 0.15; }
+
+/* live-update indicator */
+.live { font-size: var(--text-xs); display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; }
+.live-live { color: var(--ok); }
+.live-live::before { background: currentColor; }
+.live-offline { color: var(--warning); }
+

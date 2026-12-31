@@ -179,6 +179,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         None
     };
 
+    let state = api::AppState::new(pool.clone(), auth, setup_token, args.cookie_secure);
+
     if args.disable_kubernetes {
         tracing::info!("kubernetes discovery disabled");
     } else {
@@ -187,7 +189,12 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
                 let provider_id =
                     ingest::ensure_provider(&pool, "kubernetes", &args.cluster_name).await?;
                 let (tx, rx) = tokio::sync::mpsc::channel(2048);
-                tokio::spawn(ingest::run(pool.clone(), provider_id, rx));
+                tokio::spawn(ingest::run(
+                    pool.clone(),
+                    provider_id,
+                    rx,
+                    state.events.clone(),
+                ));
                 tokio::spawn(homeops_provider_k8s::run(
                     client,
                     tx,
@@ -206,7 +213,6 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     } else {
         args.mcp_allowed_hosts
     };
-    let state = api::AppState::new(pool, auth, setup_token, args.cookie_secure);
     let app = homeops_server::app(state, mcp_hosts);
 
     let listener = tokio::net::TcpListener::bind(args.listen).await?;

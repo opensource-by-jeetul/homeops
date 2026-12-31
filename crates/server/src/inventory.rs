@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 pub const MAX_LIMIT: i64 = 200;
 const MAX_RELATION_EDGES: usize = 500;
+const MAX_GRAPH_EDGES: usize = 1000;
+const MAX_IMPACT_DEPTH: u8 = 6;
+const MAX_IMPACT_NODES: usize = 300;
 
 #[derive(Clone)]
 pub struct Inventory {
@@ -61,6 +64,12 @@ macro_rules! entity_summary {
             'last_seen_at', e.last_seen_at, 'deleted_at', e.deleted_at,
             'stale', (NOT p.connected AND e.deleted_at IS NULL))"
     };
+}
+
+/// `<kind>/<namespace or ->/<name>` → kind (which may itself contain one "/").
+pub(crate) fn kind_of_key(key: &str) -> &str {
+    let mut it = key.rsplitn(3, '/');
+    it.nth(2).unwrap_or("")
 }
 
 fn like_escape(s: &str) -> String {
@@ -215,6 +224,136 @@ impl Inventory {
             frontier = next;
         }
         Ok(Some(json!({ "relations": edges, "truncated": truncated })))
+    }
+
+    /// Every relationship touching a namespace (both ends, so cluster-scoped neighbours such as
+    /// Nodes and PVs appear), capped at 1000 edges.
+    pub async fn graph(&self, namespace: &str) -> Result<Value, sqlx::Error> {
+        let groups: Vec<(Uuid, Vec<String>)> = crate::retry!(
+            sqlx::query_as(
+                "SELECT provider_id, array_agg(natural_key) FROM entity
+                 WHERE namespace = $1 AND deleted_at IS NULL GROUP BY provider_id",
+            )
+            .bind(namespace)
+            .fetch_all(&self.pool)
+        )?;
+        let mut edges = Vec::new();
+        for (provider, keys) in groups {
+            edges.extend(self.edges(provider, &keys, Direction::Both).await?);
+        }
+        let truncated = edges.len() > MAX_GRAPH_EDGES;
+        edges.truncate(MAX_GRAPH_EDGES);
+        Ok(json!({ "relations": edges, "truncated": truncated }))
+    }
+
+    /// What may be affected if this entity fails: the transitive set of entities that depend on
+    /// it. Every M1 relation points from dependent to dependency (owner → owned, Pod → Node,
+    /// Service → Pod, Ingress → Service, …), so impact is the closure over *incoming* edges.
+    /// Inferred edges are ignored. `alternatives` counts the dependent's other targets of the
+    /// same relation type that are NOT affected (e.g. a Service with healthy replicas elsewhere),
+    /// so callers can tell "degraded" from "down" instead of HomeOps guessing.
+    pub async fn impact(&self, id: Uuid) -> Result<Option<Value>, sqlx::Error> {
+        let Some((provider, root)): Option<(Uuid, String)> = crate::retry!(
+            sqlx::query_as("SELECT provider_id, natural_key FROM entity WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+        )?
+        else {
+            return Ok(None);
+        };
+        let mut impacted: HashSet<String> = HashSet::from([root.clone()]);
+        // dependent key → (endpoint json, depth, via relation type, via basis, dependency key)
+        let mut affected: Vec<(String, Value, u8, String, String, String)> = Vec::new();
+        let mut frontier = vec![root];
+        let mut truncated = false;
+        for depth in 1..=MAX_IMPACT_DEPTH {
+            if frontier.is_empty() || truncated {
+                break;
+            }
+            let mut next = Vec::new();
+            for e in self.edges(provider, &frontier, Direction::In).await? {
+                let basis = e["basis"].as_str().unwrap_or_default();
+                let from = e["from"]["key"].as_str().unwrap_or_default().to_string();
+                if basis == "inferred" || !impacted.insert(from.clone()) {
+                    continue;
+                }
+                if affected.len() >= MAX_IMPACT_NODES {
+                    truncated = true;
+                    break;
+                }
+                let rel = e["rel_type"].as_str().unwrap_or_default().to_string();
+                let to = e["to"]["key"].as_str().unwrap_or_default().to_string();
+                affected.push((
+                    from.clone(),
+                    e["from"].clone(),
+                    depth,
+                    rel,
+                    basis.into(),
+                    to,
+                ));
+                next.push(from);
+            }
+            frontier = next;
+        }
+
+        // Alternatives: the dependent's other targets of the same relation type AND the same kind
+        // as the dependency that failed (a Deployment's other ReplicaSets, a Service's other
+        // Pods), outside the impacted set, and actually serving: present, not scaled to zero, not
+        // critical. A ControllerRevision or an old scaled-down ReplicaSet is no alternative.
+        let via: HashMap<&str, (&str, &str)> = affected
+            .iter()
+            .map(|a| (a.0.as_str(), (a.3.as_str(), kind_of_key(&a.5))))
+            .collect();
+        let keys: Vec<String> = affected.iter().map(|a| a.0.clone()).collect();
+        let mut candidates: Vec<(String, String, String)> = Vec::new(); // (dependent, rel, target)
+        if !keys.is_empty() {
+            for e in self.edges(provider, &keys, Direction::Out).await? {
+                let (from, rel, to) = (
+                    e["from"]["key"].as_str().unwrap_or_default(),
+                    e["rel_type"].as_str().unwrap_or_default(),
+                    e["to"]["key"].as_str().unwrap_or_default(),
+                );
+                if e["basis"] == "inferred" || impacted.contains(to) {
+                    continue;
+                }
+                if via.get(from) == Some(&(rel, kind_of_key(to))) {
+                    candidates.push((from.into(), rel.into(), to.into()));
+                }
+            }
+        }
+        let targets: Vec<&str> = candidates.iter().map(|c| c.2.as_str()).collect();
+        let serving: HashSet<String> = if targets.is_empty() {
+            HashSet::new()
+        } else {
+            crate::retry!(
+                sqlx::query_scalar(
+                    "SELECT natural_key FROM entity
+                     WHERE provider_id = $1 AND natural_key = ANY($2) AND deleted_at IS NULL
+                       AND health <> 'critical'
+                       AND coalesce((attributes->>'replicas')::bigint, 1) > 0",
+                )
+                .bind(provider)
+                .bind(&targets)
+                .fetch_all(&self.pool)
+            )?
+            .into_iter()
+            .collect()
+        };
+        let mut alternatives: HashMap<(String, String), usize> = HashMap::new();
+        for (from, rel, to) in candidates {
+            if serving.contains(&to) {
+                *alternatives.entry((from, rel)).or_default() += 1;
+            }
+        }
+        let items: Vec<Value> = affected
+            .into_iter()
+            .map(|(key, entity, depth, rel, basis, to)| {
+                let alt = alternatives.get(&(key, rel.clone())).copied().unwrap_or(0);
+                json!({ "entity": entity, "depth": depth, "alternatives": alt,
+                        "via": { "rel_type": rel, "basis": basis, "to_key": to } })
+            })
+            .collect();
+        Ok(Some(json!({ "affected": items, "truncated": truncated })))
     }
 
     async fn edges(

@@ -415,3 +415,178 @@ async fn discovery_status_reports_forbidden_kinds(pool: PgPool) {
     assert_eq!(s["kinds_by_state"]["forbidden"], 1);
     assert_eq!(s["providers"][0]["kind_status"]["Pod"]["state"], "synced");
 }
+
+fn declared(from: &ObservedEntity, to: &str, rel: &'static str) -> Evidence {
+    Evidence {
+        from_key: from.natural_key.clone(),
+        to_key: to.into(),
+        rel_type: rel,
+        basis: Basis::Declared,
+        rule_id: "test",
+        detail: json!({}),
+    }
+}
+
+/// Two replicas on two nodes behind one Service and one Ingress.
+async fn two_node_app(pool: &PgPool, p: Uuid) {
+    let mut ing = entity("networking.k8s.io/Ingress", Some("shop"), "web");
+    ing.evidence
+        .push(declared(&ing, "Service/shop/api", "routes_to"));
+    let mut rs = entity("apps/ReplicaSet", Some("shop"), "api-rs");
+    let mut pods = vec![];
+    for (name, node) in [("api-1", "n1"), ("api-2", "n2")] {
+        let mut pd = pod(name, "api");
+        pd.evidence
+            .push(declared(&pd, &format!("Node/-/{node}"), "runs_on"));
+        rs.evidence.push(declared(&rs, &pd.natural_key, "owns"));
+        pods.push(IngestEvent::Upsert(pd));
+    }
+    let mut events = vec![
+        IngestEvent::Upsert(entity("Node", None, "n1")),
+        IngestEvent::Upsert(entity("Node", None, "n2")),
+        IngestEvent::Upsert(ing),
+        IngestEvent::Upsert(rs),
+        IngestEvent::Upsert(service("api", "api")),
+    ];
+    events.extend(pods);
+    apply_batch(pool, p, &events).await.unwrap();
+}
+
+#[sqlx::test(migrator = "crate::db::MIGRATOR")]
+async fn impact_follows_dependents_and_counts_unaffected_alternatives(pool: PgPool) {
+    let (p, inv) = setup(&pool).await;
+    two_node_app(&pool, p).await;
+
+    let n1 = id_of(&pool, "Node/-/n1").await;
+    let out = inv.impact(n1).await.unwrap().unwrap();
+    let by_key = |k: &str| {
+        out["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["entity"]["key"] == k)
+            .cloned()
+    };
+    let pod = by_key("Pod/shop/api-1").expect("pod on the failed node");
+    assert_eq!(
+        (pod["depth"].as_u64(), pod["via"]["rel_type"].as_str()),
+        (Some(1), Some("runs_on"))
+    );
+    assert_eq!(pod["alternatives"], 0);
+    // The Service and ReplicaSet still have api-2 on n2: affected, but degraded, not down.
+    let svc = by_key("Service/shop/api").expect("service");
+    assert_eq!(
+        (svc["depth"].as_u64(), svc["alternatives"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(
+        by_key("apps/ReplicaSet/shop/api-rs").unwrap()["alternatives"],
+        1
+    );
+    let ing =
+        by_key("networking.k8s.io/Ingress/shop/web").expect("ingress reached through the service");
+    assert_eq!(ing["depth"], 3);
+    assert!(
+        by_key("Pod/shop/api-2").is_none(),
+        "the other replica is not affected"
+    );
+    assert!(by_key("Node/-/n2").is_none());
+
+    // Losing both nodes leaves the Service no alternatives.
+    let n2 = id_of(&pool, "Node/-/n2").await;
+    let pod2 = id_of(&pool, "Pod/shop/api-2").await;
+    assert_eq!(
+        inv.impact(n2).await.unwrap().unwrap()["affected"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert!(inv.impact(pod2).await.unwrap().is_some());
+    assert!(inv.impact(Uuid::nil()).await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "crate::db::MIGRATOR")]
+async fn namespace_graph_includes_cluster_scoped_neighbours(pool: PgPool) {
+    let (p, inv) = setup(&pool).await;
+    two_node_app(&pool, p).await;
+    let g = inv.graph("shop").await.unwrap();
+    let rels = g["relations"].as_array().unwrap();
+    let has = |from: &str, rel: &str, to: &str| {
+        rels.iter()
+            .any(|r| r["from"]["key"] == from && r["rel_type"] == rel && r["to"]["key"] == to)
+    };
+    assert!(has("Pod/shop/api-1", "runs_on", "Node/-/n1"));
+    assert!(has("Service/shop/api", "routes_to", "Pod/shop/api-2"));
+    assert!(has(
+        "networking.k8s.io/Ingress/shop/web",
+        "routes_to",
+        "Service/shop/api"
+    ));
+    assert_eq!(
+        rels.len(),
+        7,
+        "no duplicates from edges with both ends in the namespace"
+    );
+    assert!(
+        inv.graph("nope").await.unwrap()["relations"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[sqlx::test(migrator = "crate::db::MIGRATOR")]
+async fn impact_alternatives_ignore_other_kinds_and_scaled_down_targets(pool: PgPool) {
+    let (p, inv) = setup(&pool).await;
+    let mut dep = entity("apps/Deployment", Some("shop"), "api");
+    let mut live_rs = entity("apps/ReplicaSet", Some("shop"), "api-new");
+    live_rs.attributes = json!({ "replicas": 1 });
+    let mut old_rs = entity("apps/ReplicaSet", Some("shop"), "api-old");
+    old_rs.attributes = json!({ "replicas": 0 });
+    dep.evidence
+        .push(declared(&dep, &live_rs.natural_key, "owns"));
+    dep.evidence
+        .push(declared(&dep, &old_rs.natural_key, "owns"));
+    dep.evidence
+        .push(declared(&dep, "apps/ControllerRevision/shop/api-1", "owns"));
+    let pd = pod("api-1", "api");
+    live_rs
+        .evidence
+        .push(declared(&live_rs, &pd.natural_key, "owns"));
+    apply_batch(
+        &pool,
+        p,
+        &[
+            IngestEvent::Upsert(dep),
+            IngestEvent::Upsert(live_rs),
+            IngestEvent::Upsert(old_rs),
+            IngestEvent::Upsert(entity("apps/ControllerRevision", Some("shop"), "api-1")),
+            IngestEvent::Upsert(pd),
+        ],
+    )
+    .await
+    .unwrap();
+    let pod_id = id_of(&pool, "Pod/shop/api-1").await;
+    let out = inv.impact(pod_id).await.unwrap().unwrap();
+    let dep = out["affected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["entity"]["key"] == "apps/Deployment/shop/api")
+        .cloned()
+        .expect("deployment affected through its live ReplicaSet");
+    assert_eq!(
+        dep["alternatives"], 0,
+        "old RS (0 replicas) and ControllerRevision are not alternatives"
+    );
+}
+
+#[test]
+fn kind_of_key_handles_groups_and_cluster_scope() {
+    assert_eq!(
+        crate::inventory::kind_of_key("apps/Deployment/shop/api"),
+        "apps/Deployment"
+    );
+    assert_eq!(crate::inventory::kind_of_key("Node/-/n1"), "Node");
+}

@@ -498,8 +498,8 @@ services land. Milestone 1 registers the first five below.
 | `get_resource_details` | `inventory:read` | M1 |
 | `get_resource_relationships` (depth ≤ 3, basis filter, evidence included) | `inventory:read` | M1 |
 | `get_discovery_status` | `inventory:read` | M1 |
-| `get_recent_infrastructure_changes` | `inventory:read` | 2 |
-| `explain_dependency_impact` | `inventory:read` | 2 |
+| `get_recent_infrastructure_changes` | `inventory:read` | 2 ✅ |
+| `analyze_impact` (was `explain_dependency_impact`) | `inventory:read` | 2 ✅ |
 | `list_databases`, `get_database_details`, `get_database_health`, `get_database_connections`, `get_database_findings` | `diagnostics:read` | 3 |
 | `run_database_diagnostics` (registry queries only, rate-limited) | `diagnostics:run` | 3 |
 | `get_database_locks`, `get_database_slow_queries`, `get_database_replication_status`, `get_database_storage_metrics` | `diagnostics:read` | 3–4 |
@@ -773,6 +773,23 @@ early. Change tracking also starts in Milestone 1, since it costs almost nothing
   - Helm (Phase 11)
 - **TLS backend pinned to ring** to avoid ambiguous rustls providers. aws-lc-rs (post-quantum)
   is planned once the release images build it natively.
+
+**Implementation notes: Phase 2 (topology, SSE, impact)**
+
+- **dagre, not ELK.** The graph is per-namespace and capped at 1000 edges; dagre (MIT, ~30 kB)
+  lays that out in milliseconds on the main thread. No compound nodes yet. Switch to ELK in a
+  worker when namespace/app grouping lands.
+- **SSE is a refetch signal, not a data feed.** `/api/v1/events` sends `{events, at}` after each
+  committed ingest batch through a `tokio::sync::broadcast` (capacity 64; a lagging client gets
+  `{}` and refetches). The UI invalidates its queries, throttled to one refetch per 2 s. Clients
+  never receive resource data they could not already query, so auth stays in one place.
+- **Impact semantics.** Every relation points dependent → dependency, so impact is the closure
+  over incoming edges (≤6 hops, ≤300 resources), skipping `inferred` edges. A dependent's
+  `alternatives` counts other targets of the same relation type **and same kind** that are not
+  themselves impacted, not `critical`, and not scaled to 0. This stops ControllerRevisions and
+  old ReplicaSets being counted as fallbacks. It is a structural estimate, not a traffic model.
+- **Not done in Phase 2:** graph node grouping (namespace/app), hover evidence (evidence opens
+  on click).
 
 ## 17. Deliverables tracker (brief §23)
 

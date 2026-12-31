@@ -53,6 +53,16 @@ pub struct ResourceId {
     pub id: Uuid,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ChangesParams {
+    /// Comma list of change types: created, updated, recreated, deleted, restored. Default all.
+    pub change: Option<String>,
+    /// Cursor from a previous call's `next_cursor`.
+    pub before: Option<i64>,
+    /// 1–200, default 50.
+    pub limit: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MinBasis {
@@ -231,6 +241,38 @@ impl HomeOpsMcp {
                     min,
                 )
                 .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Impact analysis: which resources may be affected if this one fails, following dependencies transitively (e.g. Node → Pods → ReplicaSet → Deployment, Pods → Service → Ingress). Each affected resource lists the relationship it depends through, its basis, its depth, and `alternatives`: how many other targets of the same relationship remain unaffected (alternatives > 0 means likely degraded rather than down). Inferred relationships are ignored."
+    )]
+    async fn analyze_impact(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(p): Parameters<ResourceId>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.guarded(&parts, "analyze_impact", json!({ "id": p.id }), async {
+            self.inventory.impact(p.id).await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Recent infrastructure changes across all resources, newest first: creations, deletions, recreations (new UID for the same logical resource), restores and tracked-field updates (image, replicas, ports, …) with a before/after diff. Cursor-paginated."
+    )]
+    async fn get_recent_infrastructure_changes(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(p): Parameters<ChangesParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let args = json!({ "change": p.change, "before": p.before, "limit": p.limit });
+        self.guarded(&parts, "get_recent_infrastructure_changes", args, async {
+            self.inventory
+                .changes(None, p.change.as_deref(), p.before, p.limit)
+                .await
+                .map(Some)
         })
         .await
     }

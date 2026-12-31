@@ -19,11 +19,13 @@ struct App {
     base: String,
     pool: PgPool,
     auth: Auth,
+    events: tokio::sync::broadcast::Sender<Value>,
 }
 
 async fn start(pool: PgPool) -> App {
     let auth = Auth::new(pool.clone()).await.unwrap();
     let state = AppState::new(pool.clone(), auth.clone(), Some(SETUP.into()), false);
+    let events = state.events.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(
@@ -60,6 +62,7 @@ async fn start(pool: PgPool) -> App {
         base: format!("http://{addr}"),
         pool,
         auth,
+        events,
     }
 }
 
@@ -144,8 +147,10 @@ async fn mcp_tools_work_with_read_scope_and_every_call_is_audited(pool: PgPool) 
     assert_eq!(
         names,
         [
+            "analyze_impact",
             "get_discovery_status",
             "get_infrastructure_overview",
+            "get_recent_infrastructure_changes",
             "get_resource_details",
             "get_resource_relationships",
             "search_resources"
@@ -165,6 +170,37 @@ async fn mcp_tools_work_with_read_scope_and_every_call_is_audited(pool: PgPool) 
     assert!(v["as_of"].is_string());
 
     let id = v["items"][0]["id"].clone();
+    let res = client
+        .call_tool(
+            CallToolRequestParams::new("analyze_impact")
+                .with_arguments(json!({ "id": id }).as_object().cloned().unwrap()),
+        )
+        .await
+        .unwrap();
+    let impact: Value = res.structured_content.unwrap();
+    assert_eq!(
+        impact["affected"],
+        json!([]),
+        "nothing depends on a lone pod"
+    );
+    assert_eq!(audit_rows(&app.pool, "mcp.analyze_impact").await.len(), 1);
+
+    let res = client
+        .call_tool(
+            CallToolRequestParams::new("get_recent_infrastructure_changes").with_arguments(
+                json!({ "change": "created", "limit": 5 })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+    let changes: Value = res.structured_content.unwrap();
+    let items = changes["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    assert!(items.iter().all(|c| c["change"] == "created"));
+
     let res = client
         .call_tool(
             CallToolRequestParams::new("get_resource_details")
@@ -405,4 +441,71 @@ async fn unknown_api_and_asset_paths_404_instead_of_spa_fallback(pool: PgPool) {
         let r = reqwest::get(format!("{}{path}", app.base)).await.unwrap();
         assert_eq!(r.status(), 404, "{path}");
     }
+}
+
+#[sqlx::test(migrator = "homeops_server::db::MIGRATOR")]
+async fn events_stream_requires_auth_and_delivers_ingest_notices(pool: PgPool) {
+    let app = start(pool).await;
+    let url = format!("{}/api/v1/events", app.base);
+    assert_eq!(reqwest::get(&url).await.unwrap().status(), 401);
+
+    let t = token(&app, &["inventory:read"]).await;
+    let mut r = reqwest::Client::new()
+        .get(&url)
+        .bearer_auth(&t)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "text/event-stream");
+
+    app.events.send(json!({ "events": 3 })).unwrap();
+    let mut seen = String::new();
+    let read = async {
+        while !seen.contains("event: inventory") {
+            seen.push_str(&String::from_utf8_lossy(&r.chunk().await.unwrap().unwrap()));
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), read)
+        .await
+        .expect("event within 5s");
+    assert!(seen.contains(r#"data: {"events":3}"#), "{seen}");
+}
+
+#[sqlx::test(migrator = "homeops_server::db::MIGRATOR")]
+async fn graph_and_impact_endpoints_need_read_scope(pool: PgPool) {
+    let app = start(pool).await;
+    let http = reqwest::Client::new();
+    let audit_only = token(&app, &["audit:read"]).await;
+    let read = token(&app, &["inventory:read"]).await;
+    let g = format!("{}/api/v1/graph?namespace=shop", app.base);
+    assert_eq!(
+        http.get(&g)
+            .bearer_auth(&audit_only)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let body: Value = http
+        .get(&g)
+        .bearer_auth(&read)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body["relations"], json!([]));
+    let missing = format!("{}/api/v1/entities/{}/impact", app.base, uuid::Uuid::nil());
+    assert_eq!(
+        http.get(&missing)
+            .bearer_auth(&read)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
 }

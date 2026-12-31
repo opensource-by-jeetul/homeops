@@ -24,13 +24,18 @@ people (web UI) and AI agents (MCP). It is Apache-2.0 licensed and AI-optional.
 
   Each edge says whether it is *confirmed*, *declared*, *observed* or *inferred*, and why.
   Nothing is inferred from names.
+- **Topology and impact.** A live namespace graph (dagre layout) with every edge coloured by
+  basis and clickable for its evidence. Pick any resource to see what depends on it, hop by hop,
+  and whether each dependent still has an unaffected alternative.
+- **Live updates.** The UI listens on a Server-Sent Events stream and refreshes within ~2 s of a
+  cluster change. No polling.
 - **Change history.** Image, replica and port diffs. Deletions and recreations (a new UID) are
   tracked on one logical resource.
 - **Stays honest when disconnected.** When the cluster API drops, data is marked *stale*, not
   deleted. It reconciles without duplicates when the API returns.
 - **Read-only by design.** The observer ServiceAccount cannot read Secrets, exec into pods,
   read logs or write anything. Secret values and env values are never stored.
-- **MCP server.** Five read tools over Streamable HTTP (plus a stdio proxy), with scoped
+- **MCP server.** Seven read tools (including impact analysis and change history) over Streamable HTTP (plus a stdio proxy), with scoped
   tokens, per-token rate limits and every call audited.
 - **Small footprint.** One Rust binary with the UI embedded, plus PostgreSQL. About 50 MB RSS at
   idle. Built for amd64 and arm64.

@@ -17,6 +17,9 @@ Authenticate with the session cookie (UI) or `Authorization: Bearer hop_…`.
 | `GET /entities` | `inventory:read` | Query params: `kind`, `namespace`, `q`, `health`, `label=k=v`, `limit` (≤200), `cursor`. |
 | `GET /entities/{id}` | `inventory:read` | Full entity with attributes. |
 | `GET /entities/{id}/relations` | `inventory:read` | Query params: `direction=out\|in\|both`, `depth` 1–3, `min_basis`. Capped at 500 edges (`truncated`). |
+| `GET /entities/{id}/impact` | `inventory:read` | What may break if this resource fails: dependents reached over non-inferred edges (≤6 hops, ≤300 resources), each with `depth`, `via` (relation, basis, dependency) and `alternatives` (other serving targets of the same kind). `404` if unknown. |
+| `GET /graph?namespace=` | `inventory:read` | Every relation touching resources in the namespace, including cluster-scoped neighbours (Nodes, PVs, StorageClasses). Capped at 1000 edges (`truncated`). |
+| `GET /events` | `inventory:read` | Server-Sent Events. Emits `event: inventory` with `{"events":n,"at":...}` after each committed ingest batch, so clients know to refetch. Carries no resource data. |
 | `GET /entities/{id}/changes`, `GET /changes` | `inventory:read` | Query params: `change` (comma list: `created,updated,recreated,deleted,restored`), `before`, `limit`. |
 | `GET /discovery` | `inventory:read` | Per-provider, per-kind sync state. |
 | `GET /mcp/status` | `inventory:read` | MCP endpoint and tool list. |
