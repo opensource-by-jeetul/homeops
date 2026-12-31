@@ -43,6 +43,8 @@ never accepted on `/mcp`.
 | `search_resources` | `inventory:read` | Filter by kind, namespace, name substring, health, `label=value`; cursor-paginated |
 | `get_resource_details` | `inventory:read` | Attributes, labels, health, staleness, last 10 changes |
 | `get_resource_relationships` | `inventory:read` | Edges with basis and evidence, depth 1–3, optional minimum basis |
+| `analyze_impact` | `inventory:read` | Dependents that may break if a resource fails, with hop count, the edge they depend through, and how many unaffected alternatives remain |
+| `get_recent_infrastructure_changes` | `inventory:read` | Newest-first changes across all resources (created, updated with diff, recreated, deleted, restored); filter by change type; cursor-paginated |
 | `get_discovery_status` | `inventory:read` | Provider connectivity, per-kind synced/forbidden/error, counts |
 
 Every result includes `as_of`. Every relationship carries a **basis**:
@@ -54,6 +56,11 @@ Every result includes `as_of`. Every relationship carries a **basis**:
 
 Agents should treat `declared` as configuration and `confirmed` as configuration that is
 working right now.
+
+`analyze_impact` ignores `inferred` edges. It reports what *may* be affected, not an outage
+forecast: `alternatives > 0` means the dependent still has another serving target of the same
+kind (for example a second ready Pod behind a Service), so expect degradation rather than
+failure.
 
 ## Limits and auditing
 

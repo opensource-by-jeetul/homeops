@@ -1,12 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, useParams, useSearchParams } from "react-router";
-import { api, qs, type Entity, type Relation } from "../../lib/api";
+import { api, qs, type Entity, type RelationSet } from "../../lib/api";
 import { absoluteTime, shortValue } from "../../lib/format";
 import { ErrorState, HealthMark, KindLabel, Loading, PageHead, StaleBadge, TimeAgo } from "../../design-system";
 import { ChangeList } from "./Changes";
 import { RelationList } from "./Relations";
+import { ImpactList } from "../topology/Impact";
+import { GraphView } from "../topology/Topology";
 
-type Tab = "overview" | "relations" | "changes";
+type Tab = "overview" | "relations" | "graph" | "impact" | "changes";
 
 export function EntityDetail() {
   const { id = "" } = useParams();
@@ -14,11 +16,13 @@ export function EntityDetail() {
   const tab = (params.get("tab") as Tab) ?? "overview";
   const depth = Number(params.get("depth") ?? "1");
 
-  const entity = useQuery({ queryKey: ["entity", id], queryFn: () => api<Entity>(`/entities/${id}`), refetchInterval: 15_000 });
+  // Live updates (SSE) invalidate these queries; no polling needed.
+  const entity = useQuery({ queryKey: ["entity", id], queryFn: () => api<Entity>(`/entities/${id}`) });
+  const relDepth = tab === "graph" ? 2 : depth;
   const relations = useQuery({
-    queryKey: ["relations", id, depth],
-    queryFn: () => api<{ relations: Relation[]; truncated: boolean }>(`/entities/${id}/relations${qs({ depth })}`),
-    enabled: tab === "relations",
+    queryKey: ["relations", id, relDepth],
+    queryFn: () => api<RelationSet>(`/entities/${id}/relations${qs({ depth: relDepth })}`),
+    enabled: tab === "relations" || tab === "graph",
   });
 
   if (entity.isPending) return <Loading rows={6} />;
@@ -47,6 +51,8 @@ export function EntityDetail() {
       <nav className="tabs" aria-label="Resource sections">
         {tabLink("overview", "Overview")}
         {tabLink("relations", "Relations")}
+        {tabLink("graph", "Graph")}
+        {tabLink("impact", "Impact")}
         {tabLink("changes", "Changes")}
       </nav>
 
@@ -87,6 +93,27 @@ export function EntityDetail() {
           {relations.isPending && <Loading />}
           {relations.isError && <ErrorState error={relations.error} />}
           {relations.data && <RelationList selfKey={e.natural_key} relations={relations.data.relations} />}
+        </>
+      )}
+
+      {tab === "graph" && (
+        <>
+          {relations.isPending && <Loading />}
+          {relations.isError && <ErrorState error={relations.error} />}
+          {relations.data && relations.data.relations.length === 0 && <p className="muted">No relationships recorded.</p>}
+          {relations.data && relations.data.relations.length > 0 && (
+            <GraphView
+              relations={relations.data.relations}
+              root={{ key: e.natural_key, id: e.id, kind: e.kind, name: e.name, namespace: e.namespace, health: e.health, resolved: true }}
+            />
+          )}
+        </>
+      )}
+
+      {tab === "impact" && (
+        <>
+          <p className="muted">Resources that depend on this one, directly or transitively, and may be affected if it fails.</p>
+          <ImpactList id={id} />
         </>
       )}
 

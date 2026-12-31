@@ -166,3 +166,21 @@ export function qs(params: Record<string, string | number | boolean | null | und
   const s = p.toString();
   return s ? `?${s}` : "";
 }
+
+export interface ImpactItem {
+  entity: EndpointRef;
+  depth: number;
+  /** Other targets of the same relationship that are NOT affected: > 0 means likely degraded, not down. */
+  alternatives: number;
+  via: { rel_type: string; basis: Basis; to_key: string };
+}
+
+export interface Impact {
+  affected: ImpactItem[];
+  truncated: boolean;
+}
+
+export interface RelationSet {
+  relations: Relation[];
+  truncated: boolean;
+}

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { api, type Principal } from "../lib/api";
+import { useLiveUpdates } from "../lib/live";
 
 type Theme = "system" | "light" | "dark";
 
@@ -18,6 +19,7 @@ function useTheme(): [Theme, (t: Theme) => void] {
 /** Sections appear only when their phase ships: no placeholder screens. */
 export function Shell({ user }: { user: Principal }) {
   const [theme, setTheme] = useTheme();
+  const live = useLiveUpdates();
   const qc = useQueryClient();
   const isAdmin = user.type === "user" && user.role === "admin";
 
@@ -34,6 +36,7 @@ export function Shell({ user }: { user: Principal }) {
         <NavLink to="/" end>Overview</NavLink>
         <div className="rail-section">Explore</div>
         <NavLink to="/inventory">Inventory</NavLink>
+        <NavLink to="/topology">Topology</NavLink>
         <NavLink to="/changes">Changes</NavLink>
         <NavLink to="/discovery">Discovery</NavLink>
         {isAdmin && (
@@ -44,6 +47,9 @@ export function Shell({ user }: { user: Principal }) {
           </>
         )}
         <div className="rail-foot">
+          <span className={`live live-${live}`} role="status" title="Inventory updates stream from the server as the cluster changes">
+            {live === "live" ? "Live" : live === "connecting" ? "Reconnecting…" : "Updates paused"}
+          </span>
           <span>{user.type === "user" ? `${user.username} · ${user.role}` : user.name}</span>
           <label className="field">
             Theme

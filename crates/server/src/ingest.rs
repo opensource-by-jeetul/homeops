@@ -25,7 +25,14 @@ pub async fn ensure_provider(pool: &PgPool, kind: &str, name: &str) -> Result<Uu
     )
 }
 
-pub async fn run(pool: PgPool, provider_id: Uuid, mut rx: mpsc::Receiver<IngestEvent>) {
+/// Applies provider events in batches. After each committed batch a notice goes to `events`
+/// (fan-out to SSE clients); nobody listening is fine.
+pub async fn run(
+    pool: PgPool,
+    provider_id: Uuid,
+    mut rx: mpsc::Receiver<IngestEvent>,
+    events: tokio::sync::broadcast::Sender<serde_json::Value>,
+) {
     let mut batch = Vec::with_capacity(MAX_BATCH);
     loop {
         if rx.recv_many(&mut batch, MAX_BATCH).await == 0 {
@@ -42,7 +49,12 @@ pub async fn run(pool: PgPool, provider_id: Uuid, mut rx: mpsc::Receiver<IngestE
         // Retry the whole batch while Postgres is unavailable; the transaction makes it atomic.
         loop {
             match apply_batch(&pool, provider_id, &batch).await {
-                Ok(()) => break,
+                Ok(()) => {
+                    let _ = events.send(
+                        serde_json::json!({ "events": batch.len(), "at": chrono::Utc::now() }),
+                    );
+                    break;
+                }
                 Err(e) if crate::db::is_transient(&e) => {
                     tracing::warn!(error = %e, "ingest batch failed, retrying");
                     tokio::time::sleep(Duration::from_secs(2)).await;
